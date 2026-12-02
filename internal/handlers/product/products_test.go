@@ -1,7 +1,9 @@
 package product
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"go-pet-shop/internal/models"
 	"log/slog"
@@ -62,7 +64,45 @@ func TestGetAllProducts_Error(t *testing.T) {
 // =======================
 
 func TestCreateProduct_Success(t *testing.T) {
-	// TODO: Написать Unit-тест для создания продукта (200 OK)
+	payload := models.Product{
+		Name:  "Dog Food",
+		Price: 10.5,
+		Stock: 24,
+	}
+
+	mock := &ProductsMock{
+		CreateProductFunc: func(ctx context.Context, product models.Product) (int, error) {
+			if product.Name != payload.Name || product.Price != payload.Price || product.Stock != payload.Stock {
+				t.Errorf("unexpected product passed to storage: got %+v, want %+v", product, payload)
+			}
+			return 1, nil
+		},
+	}
+
+	body, _ := json.Marshal(payload)
+
+	req := httptest.NewRequest(http.MethodPost, "/products", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.CreateProduct(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d", w.Code)
+	}
+
+	var resp struct {
+		Status  string         `json:"status"`
+		ID      int            `json:"id"`
+		Product models.Product `json:"product"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if resp.ID != 1 || resp.Product.ID != 1 {
+		t.Errorf("expected product ID 1, got resp.ID=%d, product.ID=%d", resp.ID, resp.Product.ID)
+	}
 }
 
 func TestCreateProduct_BadRequest(t *testing.T) {
