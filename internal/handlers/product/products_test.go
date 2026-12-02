@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/go-chi/chi"
 )
 
 // Get Product - Ready
@@ -157,7 +159,54 @@ func TestCreateProduct_Fail(t *testing.T) {
 // =======================
 
 func TestUpdateProduct_Success(t *testing.T) {
-	// TODO: Написать Unit-тест для обновления продукта (200 OK)
+	payload := models.Product{
+		Name:  "Dog Food",
+		Price: 10.5,
+		Stock: 23,
+	}
+
+	mock := &ProductsMock{
+		UpdateProductFunc: func(ctx context.Context, product models.Product) error {
+			if product.ID != 1 {
+				t.Errorf("expected product ID 1, got %d", product.ID)
+			}
+			if product.Name != payload.Name || product.Price != payload.Price || product.Stock != payload.Stock {
+				t.Errorf("unexpected product passed to storage: got %+v, want %+v", product, payload)
+			}
+			return nil
+		},
+	}
+
+	body, _ := json.Marshal(payload)
+
+	req := httptest.NewRequest(http.MethodPut, "/products/1", bytes.NewBuffer(body))
+
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", "1")
+
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.UpdateProduct(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+
+	var resp struct {
+		Status  string         `json:"status"`
+		ID      int            `json:"id"`
+		Product models.Product `json:"product"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if resp.ID != 1 || resp.Product.ID != 1 {
+		t.Errorf("expected product ID 1, got resp.ID=%d, product.ID=%d", resp.ID, resp.Product.ID)
+	}
 }
 
 func TestUpdateProduct_BadRequest(t *testing.T) {
