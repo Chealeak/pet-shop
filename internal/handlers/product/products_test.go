@@ -106,7 +106,24 @@ func TestCreateProduct_Success(t *testing.T) {
 }
 
 func TestCreateProduct_BadRequest(t *testing.T) {
-	// TODO: Написать Unit-тест для создания продукта с невалидным JSON (400 Bad Request)
+	mock := &ProductsMock{
+		CreateProductFunc: func(ctx context.Context, product models.Product) (int, error) {
+			t.Fatal("CreateProduct should not be called on bad request")
+			return 0, nil
+		},
+	}
+
+	invalidJSON := `{"name": "Dog Food", "price":`
+
+	req := httptest.NewRequest(http.MethodPost, "/products", bytes.NewBufferString(invalidJSON))
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.CreateProduct(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d, body: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestCreateProduct_Fail(t *testing.T) {
