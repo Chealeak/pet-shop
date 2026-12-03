@@ -269,7 +269,25 @@ func updateRequest(t *testing.T, id string, body io.Reader) *http.Request {
 // =======================
 
 func TestDeleteProduct_Success(t *testing.T) {
-	// TODO: Написать Unit-тест для удаления продукта (200 OK)
+	mock := &ProductsMock{
+		DeleteProductFunc: func(ctx context.Context, id int) error {
+			if id != 1 {
+				t.Errorf("expected product ID 1, got %d", id)
+			}
+			return nil
+		},
+	}
+
+	req := deleteRequest(t, "1")
+
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.DeleteProduct(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
 }
 
 func TestDeleteProduct_BadRequest(t *testing.T) {
@@ -278,4 +296,14 @@ func TestDeleteProduct_BadRequest(t *testing.T) {
 
 func TestDeleteProduct_Fail(t *testing.T) {
 	// TODO: Написать Unit-тест для удаления продукта при ошибке сервиса (500 Internal Server Error)
+}
+
+func deleteRequest(t *testing.T, id string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodDelete, "/products/"+id, nil)
+	rctx := chi.NewRouteContext()
+	if id != "" {
+		rctx.URLParams.Add("id", id)
+	}
+	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
