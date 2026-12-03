@@ -17,7 +17,6 @@ import (
 
 // Get Product - Ready
 func TestGetAllProducts_Success(t *testing.T) {
-	// Мокаем storage — он вернёт один продукт.
 	mock := &ProductsMock{
 		GetAllProductsFunc: func(ctx context.Context) ([]models.Product, error) {
 			return []models.Product{
@@ -26,40 +25,44 @@ func TestGetAllProducts_Success(t *testing.T) {
 		},
 	}
 
-	// Создаем HTTP-запрос GET /products
 	req := httptest.NewRequest(http.MethodGet, "/products", nil)
 	w := httptest.NewRecorder()
 
-	// Создаем хендлер с мок-хранилищем
 	handler := New(slog.Default(), mock)
 
-	// Вызываем метод GetAllProducts, который является http.HandlerFunc
 	handler.GetAllProducts(w, req)
 
-	// Проверяем HTTP-код
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", w.Code)
 	}
+
+	var products []models.Product
+	if err := json.Unmarshal(w.Body.Bytes(), &products); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if len(products) != 1 || products[0].ID != 1 || products[0].Name != "Dog Food" {
+		t.Errorf("unexpected products in response: got %+v", products)
+	}
 }
 func TestGetAllProducts_Error(t *testing.T) {
-	// Мокаем storage — он будет возвращать ошибку
 	mock := &ProductsMock{
 		GetAllProductsFunc: func(ctx context.Context) ([]models.Product, error) {
 			return nil, errors.New("DB error")
 		},
 	}
 
-	// Создаем запрос
 	req := httptest.NewRequest(http.MethodGet, "/products", nil)
 	w := httptest.NewRecorder()
 
 	handler := New(slog.Default(), mock)
 	handler.GetAllProducts(w, req)
 
-	// Ожидаем HTTP 500
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
 	}
+
+	assertErrorResponse(t, w, "Internal server error", "Failed to retrieve products")
 }
 
 // =======================
@@ -127,6 +130,8 @@ func TestCreateProduct_BadRequest(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d, body: %s", w.Code, w.Body.String())
 	}
+
+	assertErrorResponse(t, w, "Bad request", "Invalid JSON payload")
 }
 
 func TestCreateProduct_Fail(t *testing.T) {
@@ -153,6 +158,8 @@ func TestCreateProduct_Fail(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
 	}
+
+	assertErrorResponse(t, w, "Internal server error", "Failed to create product")
 }
 
 // =======================
@@ -225,6 +232,8 @@ func TestUpdateProduct_BadRequest(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d, body: %s", w.Code, w.Body.String())
 	}
+
+	assertErrorResponse(t, w, "Bad request", "Invalid JSON payload")
 }
 
 func TestUpdateProduct_Fail(t *testing.T) {
@@ -252,6 +261,8 @@ func TestUpdateProduct_Fail(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
 	}
+
+	assertErrorResponse(t, w, "Internal server error", "Failed to update product")
 }
 
 // =======================
@@ -278,6 +289,19 @@ func TestDeleteProduct_Success(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", w.Code)
 	}
+
+	var resp struct {
+		Status  string `json:"status"`
+		ID      int    `json:"id"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if resp.Status != "Product deleted successfully" || resp.ID != 1 || resp.Message != "Product with ID 1 has been deleted" {
+		t.Errorf("unexpected response body: got %+v", resp)
+	}
 }
 
 func TestDeleteProduct_BadRequest(t *testing.T) {
@@ -288,17 +312,27 @@ func TestDeleteProduct_BadRequest(t *testing.T) {
 		},
 	}
 
-	for _, invalidID := range []string{"", "abc"} {
-		t.Run("id_"+invalidID, func(t *testing.T) {
-			req := productRequest(t, http.MethodDelete, invalidID, nil)
+	cases := []struct {
+		invalidID   string
+		expectedMsg string
+	}{
+		{invalidID: "", expectedMsg: "Product ID is required"},
+		{invalidID: "abc", expectedMsg: "Product ID must be a number"},
+	}
+
+	for _, tc := range cases {
+		t.Run("id_"+tc.invalidID, func(t *testing.T) {
+			req := productRequest(t, http.MethodDelete, tc.invalidID, nil)
 			w := httptest.NewRecorder()
 
 			handler := New(slog.Default(), mock)
 			handler.DeleteProduct(w, req)
 
 			if w.Code != http.StatusBadRequest {
-				t.Fatalf("expected status 400 for id %q, got %d", invalidID, w.Code)
+				t.Fatalf("expected status 400 for id %q, got %d", tc.invalidID, w.Code)
 			}
+
+			assertErrorResponse(t, w, "Bad request", tc.expectedMsg)
 		})
 	}
 }
@@ -320,14 +354,37 @@ func TestDeleteProduct_Fail(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected status 500, got %d", w.Code)
 	}
+
+	assertErrorResponse(t, w, "Internal server error", "Failed to delete product")
 }
+
+// =======================
+// Helpers
+// =======================
 
 func productRequest(t *testing.T, method string, id string, body io.Reader) *http.Request {
 	t.Helper()
+
 	req := httptest.NewRequest(method, "/products/"+id, body)
 	rctx := chi.NewRouteContext()
 	if id != "" {
 		rctx.URLParams.Add("id", id)
 	}
+
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+}
+
+func assertErrorResponse(t *testing.T, w *httptest.ResponseRecorder, expectedError, expectedMessage string) {
+	t.Helper()
+
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to unmarshal error response: %v, body: %s", err, w.Body.String())
+	}
+	if resp["error"] != expectedError {
+		t.Errorf("expected error %q, got %q", expectedError, resp["error"])
+	}
+	if resp["message"] != expectedMessage {
+		t.Errorf("expected message %q, got %q", expectedMessage, resp["message"])
+	}
 }
