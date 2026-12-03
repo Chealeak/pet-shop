@@ -314,7 +314,22 @@ func TestDeleteProduct_BadRequest(t *testing.T) {
 }
 
 func TestDeleteProduct_Fail(t *testing.T) {
-	// TODO: Написать Unit-тест для удаления продукта при ошибке сервиса (500 Internal Server Error)
+	mock := &ProductsMock{
+		DeleteProductFunc: func(ctx context.Context, id int) error {
+			return errors.New("DB error")
+		},
+	}
+
+	req := deleteRequest(t, "1")
+
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.DeleteProduct(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected status 500, got %d", w.Code)
+	}
 }
 
 func deleteRequest(t *testing.T, id string) *http.Request {
