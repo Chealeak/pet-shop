@@ -180,7 +180,7 @@ func TestUpdateProduct_Success(t *testing.T) {
 
 	body, _ := json.Marshal(payload)
 
-	req := updateRequest(t, "1", bytes.NewBuffer(body))
+	req := productRequest(t, http.MethodPut, "1", bytes.NewBuffer(body))
 
 	w := httptest.NewRecorder()
 
@@ -215,7 +215,7 @@ func TestUpdateProduct_BadRequest(t *testing.T) {
 
 	invalidJSON := `{"name": "Dog Food", "price":`
 
-	req := updateRequest(t, "1", bytes.NewBufferString(invalidJSON))
+	req := productRequest(t, http.MethodPut, "1", bytes.NewBufferString(invalidJSON))
 
 	w := httptest.NewRecorder()
 
@@ -242,7 +242,7 @@ func TestUpdateProduct_Fail(t *testing.T) {
 
 	body, _ := json.Marshal(payload)
 
-	req := updateRequest(t, "1", bytes.NewBuffer(body))
+	req := productRequest(t, http.MethodPut, "1", bytes.NewBuffer(body))
 
 	w := httptest.NewRecorder()
 
@@ -252,16 +252,6 @@ func TestUpdateProduct_Fail(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d", w.Code)
 	}
-}
-
-func updateRequest(t *testing.T, id string, body io.Reader) *http.Request {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPut, "/products/"+id, body)
-	rctx := chi.NewRouteContext()
-	if id != "" {
-		rctx.URLParams.Add("id", id)
-	}
-	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
 
 // =======================
@@ -278,7 +268,7 @@ func TestDeleteProduct_Success(t *testing.T) {
 		},
 	}
 
-	req := deleteRequest(t, "1")
+	req := productRequest(t, http.MethodDelete, "1", nil)
 
 	w := httptest.NewRecorder()
 
@@ -300,7 +290,7 @@ func TestDeleteProduct_BadRequest(t *testing.T) {
 
 	for _, invalidID := range []string{"", "abc"} {
 		t.Run("id_"+invalidID, func(t *testing.T) {
-			req := deleteRequest(t, invalidID)
+			req := productRequest(t, http.MethodDelete, invalidID, nil)
 			w := httptest.NewRecorder()
 
 			handler := New(slog.Default(), mock)
@@ -320,7 +310,7 @@ func TestDeleteProduct_Fail(t *testing.T) {
 		},
 	}
 
-	req := deleteRequest(t, "1")
+	req := productRequest(t, http.MethodDelete, "1", nil)
 
 	w := httptest.NewRecorder()
 
@@ -332,9 +322,9 @@ func TestDeleteProduct_Fail(t *testing.T) {
 	}
 }
 
-func deleteRequest(t *testing.T, id string) *http.Request {
+func productRequest(t *testing.T, method string, id string, body io.Reader) *http.Request {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodDelete, "/products/"+id, nil)
+	req := httptest.NewRequest(method, "/products/"+id, body)
 	rctx := chi.NewRouteContext()
 	if id != "" {
 		rctx.URLParams.Add("id", id)
