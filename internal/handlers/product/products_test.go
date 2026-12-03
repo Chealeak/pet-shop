@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"go-pet-shop/internal/models"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -179,12 +180,7 @@ func TestUpdateProduct_Success(t *testing.T) {
 
 	body, _ := json.Marshal(payload)
 
-	req := httptest.NewRequest(http.MethodPut, "/products/1", bytes.NewBuffer(body))
-
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", "1")
-
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	req := updateRequest(t, "1", bytes.NewBuffer(body))
 
 	w := httptest.NewRecorder()
 
@@ -219,12 +215,7 @@ func TestUpdateProduct_BadRequest(t *testing.T) {
 
 	invalidJSON := `{"name": "Dog Food", "price":`
 
-	req := httptest.NewRequest(http.MethodPut, "/products/1", bytes.NewBufferString(invalidJSON))
-
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("id", "1")
-
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	req := updateRequest(t, "1", bytes.NewBufferString(invalidJSON))
 
 	w := httptest.NewRecorder()
 
@@ -237,7 +228,40 @@ func TestUpdateProduct_BadRequest(t *testing.T) {
 }
 
 func TestUpdateProduct_Fail(t *testing.T) {
-	// TODO: Написать Unit-тест для обновления продукта при ошибке сервиса (500 Internal Server Error)
+	mock := &ProductsMock{
+		UpdateProductFunc: func(ctx context.Context, product models.Product) error {
+			return errors.New("DB error")
+		},
+	}
+
+	payload := models.Product{
+		Name:  "Dog Food",
+		Price: 10.5,
+		Stock: 24,
+	}
+
+	body, _ := json.Marshal(payload)
+
+	req := updateRequest(t, "1", bytes.NewBuffer(body))
+
+	w := httptest.NewRecorder()
+
+	handler := New(slog.Default(), mock)
+	handler.UpdateProduct(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d", w.Code)
+	}
+}
+
+func updateRequest(t *testing.T, id string, body io.Reader) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, "/products/"+id, body)
+	rctx := chi.NewRouteContext()
+	if id != "" {
+		rctx.URLParams.Add("id", id)
+	}
+	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
 
 // =======================
