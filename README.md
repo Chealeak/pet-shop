@@ -1,80 +1,182 @@
-# 🐾 Go Pet Shop
+# Go Pet Shop
 
-**Go Pet Shop** — это учебный проект интернет-магазина товаров для питомцев, написанный на Go с использованием PostgreSQL.  
-Он создан для отработки навыков работы с SQL-запросами, транзакциями и построения REST API.
+**Go Pet Shop** is a learning project: a pet-supply store API written in Go with PostgreSQL. It is meant for practicing SQL, transactions, and a small REST API.
 
----
+The repository has two branches that cover the same product handlers with different ways of mocking the storage layer: `tests-manual` and `tests-mockery`.
 
-## 🚀 Основная идея
+## Idea
 
-Проект моделирует классический онлайн-магазин с товарами, пользователями, заказами и оплатами.  
-Цель — показать полный цикл разработки от работы с базой данных и CRUD-операций до реализации транзакций и аналитики.
+The project models a classic online shop: products, users, orders, and payments. The goal is the full path from the database and CRUD operations through transactions and simple analytics.
 
----
+What is implemented now is product CRUD plus a health check. Models for users, orders, and order items are already in the code; their handlers are part of the later versions of the assignment.
 
-## 🔑 Возможности проекта
+## Features
 
-- 📦 Управление товарами (добавление, обновление, удаление, просмотр списка и конкретного товара).  
-- 👤 Работа с пользователями (регистрация, получение списка и конкретного пользователя).  
-- 🛒 Создание заказов и добавление позиций.  
-- 💳 Оформление заказов в транзакции (уменьшение остатков, создание заказа, позиций и транзакции оплаты).  
-- 📊 Просмотр истории заказов и аналитики (популярные товары, детали заказов и транзакций).  
-- ✅ Health-check для проверки состояния сервера.
+- Manage products: create, update, delete, list, and fetch one product.
+- Users: registration, list, and fetch one user.
+- Create orders and add line items.
+- Place an order inside a transaction: decrease stock, create the order, its items, and a payment record.
+- Order history and analytics (popular products, order and payment details).
+- Health check for the server.
 
----
+## Stack
 
-## ⚙️ Технологии
+- **Go** — application language.
+- **PostgreSQL** — database.
+- **chi** — HTTP router.
+- **pgx** — PostgreSQL driver.
+- **golang-migrate** — database migrations.
+- **cleanenv** — configuration.
+- **testify** — assertions and, on `tests-mockery`, generated mocks.
+- **mockery** — mock generator used on `tests-mockery`.
+- **golangci-lint** — static analysis.
+- **Task** — task runner for migrations and the linter.
 
-- **Go** — основной язык разработки.  
-- **PostgreSQL** — база данных.  
-- **golang-migrate** — управление миграциями БД.  
-- **golangci-lint** — статический анализ кода.  
-- **Taskfile** — автоматизация запуска миграций, линтера и других команд.
-
----
-
-## 📂 Структура проекта
+## Layout
 
 ```
-go-pet-shop/
-├── cmd/ # Точки входа (app — сервер, migrator — миграции)
-├── config/ # Конфигурация (yaml/json)
-├── internal/ # Хендлеры, работа с БД, конфиг, логгер
-│   └── models/ # Доменные модели и DTO
-├── migrations/ # SQL-файлы миграций
-├── .env # Переменные окружения (не хранится в git, шаблон — .env.example)
-├── Taskfile.yaml # Скрипты для работы с проектом
-├── go.mod # Модуль Go
-└── README.md # Документация
+pet-shop/
+├── cmd/
+│   ├── app/          # HTTP server
+│   └── migrator/     # migration runner
+├── config/           # local.yaml, dev.yaml
+├── internal/
+│   ├── config/
+│   ├── handlers/     # HTTP handlers (product, health)
+│   ├── lib/logger/
+│   ├── models/
+│   └── storage/      # storage interface and postgres implementation
+├── migrations/
+├── .env.example
+├── docker-compose.yml
+├── Taskfile.yaml
+└── go.mod
 ```
 
----
+On `tests-manual` the hand-written mock lives next to the handler:
 
-## 🛠 Как запустить
+```
+internal/handlers/product/product_mock.go
+```
 
-1. Клонировать репозиторий:
-   `git clone https://github.com/pavloging/go-pet-shop.git`
-   `cd go-pet-shop`
+On `tests-mockery` the mock is generated:
 
-2. Настроить окружение: скопировать `.env.example` в `.env` и поправить логин, пароль и имя базы.
-`cp .env.example .env`
+```
+internal/handlers/product/mocks/Products.go
+```
 
-3. Поднять PostgreSQL и применить миграции:
-`docker compose up -d postgres`
-`task migrate`
+## Run the app
 
-4. Запустить сервер (конфиг `config/local.yaml`, другой выбирается через `APP_ENV`):
-`go run ./cmd/app`
+1. Clone the repository and enter it.
 
-5. После этого API будет доступно по адресу:
-`http://localhost:8080`, проверка — `GET /health`.
+2. Copy the env template and set the database user, password, and name:
 
-Всё сразу в контейнерах: `docker compose up -d --build` (приложение берёт `config/dev.yaml`).
+   ```bash
+   cp .env.example .env
+   ```
 
-## 🧩 Версии проекта
-В репозитории одна ветка `main`, это стартовая точка. Версии ты делаешь сам в своей копии проекта, каждую в отдельной ветке, по заданию модуля:
+3. Start PostgreSQL and apply migrations:
 
-v1 — CRUD для товаров и пользователей.
-v2 — Добавлены заказы и позиции заказа.
-v3 — Оформление заказа в транзакции.
-v4 — История заказов и аналитика (популярные товары).
+   ```bash
+   docker compose up -d postgres
+   task migrate
+   ```
+
+   `task migrate` runs `go run cmd/migrator/main.go` against `./migrations`. The task reads `.env`.
+
+4. Start the server. It loads `config/local.yaml` unless `APP_ENV` selects another config:
+
+   ```bash
+   go run ./cmd/app
+   ```
+
+5. The API listens on `http://localhost:8080`. Check it with `GET /health`.
+
+To run the app and the database together:
+
+```bash
+docker compose up -d --build
+```
+
+In that setup the app uses `config/dev.yaml`.
+
+Product routes:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/health` | Health check |
+| GET | `/products` | List products |
+| POST | `/products` | Create a product |
+| PUT | `/products/{id}` | Update a product |
+| DELETE | `/products/{id}` | Delete a product |
+
+## Tests
+
+Handler tests do not touch PostgreSQL. They call the product handler with `httptest` and a fake `Products` storage. Both branches cover the same cases: success, invalid input, and a storage error for list, create, update, and delete.
+
+Run them from the repository root:
+
+```bash
+go test ./internal/handlers/product/ -count=1
+```
+
+Verbose output:
+
+```bash
+go test ./internal/handlers/product/ -v -count=1
+```
+
+All packages:
+
+```bash
+go test ./... -count=1
+```
+
+### `tests-manual`
+
+The mock is written by hand in `internal/handlers/product/product_mock.go`. `ProductsMock` implements `Products` and stores one function field per method (`GetAllProductsFunc`, `CreateProductFunc`, and so on).
+
+A test fills in only the method it cares about. The handler calls that function, and the test checks arguments inside it. If a field is left nil, the method returns a zero value and a nil error. Nothing records whether a method was called, so a test that must prove the storage was not touched puts `t.Fatal` inside the function.
+
+```go
+mock := &ProductsMock{
+    CreateProductFunc: func(ctx context.Context, product models.Product) (int, error) {
+        return 1, nil
+    },
+}
+
+handler := New(slog.Default(), mock)
+```
+
+There is no generator on this branch. When `Products` gains or changes a method, update `product_mock.go` yourself.
+
+### `tests-mockery`
+
+The mock is generated by [mockery](https://github.com/vektra/mockery) v2.53.7 and uses `testify/mock`. It lives in `internal/handlers/product/mocks/Products.go`. Do not edit that file: the header says it is generated.
+
+Tests build the mock with `mocks.NewProducts(t)` and describe calls with `On` / `Return`. `Once()` requires the call to happen exactly once. `NewProducts(t)` registers a cleanup that fails the test when an expected call is missing or an unexpected call is made. `mock.Anything` matches any argument; a concrete value matches only that value.
+
+```go
+productsMock := mocks.NewProducts(t)
+productsMock.On("CreateProduct", mock.Anything, payload).
+    Return(1, nil).
+    Once()
+
+handler := New(slog.Default(), productsMock)
+```
+
+The generate directive is on the `Products` interface in `internal/handlers/product/products.go`:
+
+```go
+//go:generate go run github.com/vektra/mockery/v2@v2.53.7 --name=Products
+```
+
+### Regenerate mocks
+
+Only `tests-mockery` has generated mocks. After changing the `Products` interface, regenerate from the repository root:
+
+```bash
+go generate ./internal/handlers/product/
+```
+
+`go generate` runs mockery at the version pinned in the directive and writes `internal/handlers/product/mocks/Products.go`. Commit the updated file together with the interface change. `tests-manual` has nothing to regenerate.
