@@ -291,7 +291,26 @@ func TestDeleteProduct_Success(t *testing.T) {
 }
 
 func TestDeleteProduct_BadRequest(t *testing.T) {
-	// TODO: Написать Unit-тест для удаления продукта с пустым id (400 Bad Request)
+	mock := &ProductsMock{
+		DeleteProductFunc: func(ctx context.Context, id int) error {
+			t.Fatal("DeleteProduct should not be called on bad request")
+			return nil
+		},
+	}
+
+	for _, invalidID := range []string{"", "abc"} {
+		t.Run("id_"+invalidID, func(t *testing.T) {
+			req := deleteRequest(t, invalidID)
+			w := httptest.NewRecorder()
+
+			handler := New(slog.Default(), mock)
+			handler.DeleteProduct(w, req)
+
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("expected status 400 for id %q, got %d", invalidID, w.Code)
+			}
+		})
+	}
 }
 
 func TestDeleteProduct_Fail(t *testing.T) {
