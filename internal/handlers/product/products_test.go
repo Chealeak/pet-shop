@@ -182,8 +182,10 @@ func TestUpdateProduct_Success(t *testing.T) {
 		Stock: 23,
 	}
 
+	var updateCalls int
 	mock := &ProductsMock{
 		UpdateProductFunc: func(ctx context.Context, product models.Product) error {
+			updateCalls++
 			if product.ID != 1 {
 				t.Errorf("expected product ID 1, got %d", product.ID)
 			}
@@ -227,6 +229,9 @@ func TestUpdateProduct_Success(t *testing.T) {
 	}
 	if resp.Product != expectedProduct {
 		t.Errorf("unexpected product: got %+v, want %+v", resp.Product, expectedProduct)
+	}
+	if updateCalls != 1 {
+		t.Errorf("expected UpdateProduct to be called once, got %d", updateCalls)
 	}
 }
 
@@ -288,8 +293,10 @@ func TestUpdateProduct_Fail(t *testing.T) {
 // =======================
 
 func TestDeleteProduct_Success(t *testing.T) {
+	var deleteCalls int
 	mock := &ProductsMock{
 		DeleteProductFunc: func(ctx context.Context, id int) error {
+			deleteCalls++
 			if id != 1 {
 				t.Errorf("expected product ID 1, got %d", id)
 			}
@@ -319,6 +326,9 @@ func TestDeleteProduct_Success(t *testing.T) {
 
 	if resp.Status != "Product deleted successfully" || resp.ID != 1 || resp.Message != "Product with ID 1 has been deleted" {
 		t.Errorf("unexpected response body: got %+v", resp)
+	}
+	if deleteCalls != 1 {
+		t.Errorf("expected DeleteProduct to be called once, got %d", deleteCalls)
 	}
 }
 
