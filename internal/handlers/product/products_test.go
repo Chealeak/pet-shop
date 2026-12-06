@@ -103,8 +103,17 @@ func TestCreateProduct_Success(t *testing.T) {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 
-	if resp.ID != 1 || resp.Product.ID != 1 {
-		t.Errorf("expected product ID 1, got resp.ID=%d, product.ID=%d", resp.ID, resp.Product.ID)
+	expectedProduct := payload
+	expectedProduct.ID = 1
+
+	if resp.Status != "Product created successfully" {
+		t.Errorf("expected status %q, got %q", "Product created successfully", resp.Status)
+	}
+	if resp.ID != expectedProduct.ID {
+		t.Errorf("expected id %d, got %d", expectedProduct.ID, resp.ID)
+	}
+	if resp.Product != expectedProduct {
+		t.Errorf("unexpected product: got %+v, want %+v", resp.Product, expectedProduct)
 	}
 }
 
@@ -189,8 +198,14 @@ func TestUpdateProduct_Success(t *testing.T) {
 		t.Fatalf("failed to unmarshal response: %v", err)
 	}
 
-	if resp.ID != 1 || resp.Product.ID != 1 {
-		t.Errorf("expected product ID 1, got resp.ID=%d, product.ID=%d", resp.ID, resp.Product.ID)
+	if resp.Status != "Product updated successfully" {
+		t.Errorf("expected status %q, got %q", "Product updated successfully", resp.Status)
+	}
+	if resp.ID != expectedProduct.ID {
+		t.Errorf("expected id %d, got %d", expectedProduct.ID, resp.ID)
+	}
+	if resp.Product != expectedProduct {
+		t.Errorf("unexpected product: got %+v, want %+v", resp.Product, expectedProduct)
 	}
 }
 
