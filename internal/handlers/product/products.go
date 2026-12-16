@@ -2,8 +2,10 @@ package product
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go-pet-shop/internal/models"
+	"go-pet-shop/internal/storage"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -17,6 +19,7 @@ import (
 //go:generate go run github.com/vektra/mockery/v2@v2.53.7 --name=Products
 type Products interface {
 	GetAllProducts(ctx context.Context) ([]models.Product, error)
+	GetProductByID(ctx context.Context, id int) (models.Product, error)
 	CreateProduct(ctx context.Context, product models.Product) (int, error)
 	DeleteProduct(ctx context.Context, id int) error
 	UpdateProduct(ctx context.Context, product models.Product) error
@@ -58,6 +61,51 @@ func (h *Handler) GetAllProducts(w http.ResponseWriter, r *http.Request) {
 	)
 
 	render.JSON(w, r, items)
+}
+
+func (h *Handler) GetProductByID(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.products.GetProductByID"
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id < 1 {
+		log.Warn("invalid product id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Product ID must be a positive number",
+		})
+		return
+	}
+
+	item, err := h.storage.GetProductByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("product not found", slog.Int("id", id))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("Product with ID %d does not exist", id),
+			})
+			return
+		}
+
+		log.Error("failed to get product", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve product",
+		})
+		return
+	}
+
+	log.Info("Retrieved product successfully", slog.Int("id", id))
+
+	render.JSON(w, r, item)
 }
 
 func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
