@@ -1,0 +1,97 @@
+package user
+
+import (
+	"context"
+	"go-pet-shop/internal/models"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/middleware"
+	"github.com/go-chi/render"
+)
+
+type Users interface {
+	GetAllUsers(ctx context.Context) ([]models.User, error)
+	CreateUser(ctx context.Context, user models.User) (int, error)
+	GetUserByEmail(ctx context.Context, email string) (models.User, error)
+}
+
+type Handler struct {
+	log     *slog.Logger
+	storage Users
+}
+
+func New(log *slog.Logger, storage Users) *Handler {
+	return &Handler{
+		log:     log,
+		storage: storage,
+	}
+}
+
+type CreateUserRequest struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.users.CreateUser"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	log.Info("Creating new user", slog.String("url", r.URL.String()))
+
+	var req CreateUserRequest
+	if err := render.DecodeJSON(r.Body, &req); err != nil {
+		log.Warn("failed to decode request body", slog.Any("error", err))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid JSON payload",
+		})
+		return
+	}
+
+	if req.Name == "" || req.Email == "" {
+		log.Warn("validation failed: empty name or email")
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Name and email are required",
+		})
+		return
+	}
+
+	user := models.User{
+		Name:  req.Name,
+		Email: req.Email,
+	}
+
+	userID, err := h.storage.CreateUser(r.Context(), user)
+	if err != nil {
+		log.Error("failed to create user", slog.Any("error", err))
+		w.WriteHeader(http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to create user",
+		})
+		return
+	}
+
+	log.Info("User created successfully",
+		slog.Int("id", userID),
+		slog.String("name", user.Name),
+		slog.String("url", r.URL.String()),
+	)
+
+	user.ID = userID
+
+	render.Status(r, http.StatusCreated)
+	render.JSON(w, r, map[string]any{
+		"status": "User created successfully",
+		"id":     userID,
+		"user":   user,
+	})
+}
