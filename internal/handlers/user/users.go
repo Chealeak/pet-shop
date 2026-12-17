@@ -21,6 +21,11 @@ type Handler struct {
 	storage Users
 }
 
+type CreateUserRequest struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
 func New(log *slog.Logger, storage Users) *Handler {
 	return &Handler{
 		log:     log,
@@ -28,9 +33,32 @@ func New(log *slog.Logger, storage Users) *Handler {
 	}
 }
 
-type CreateUserRequest struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
+func (h *Handler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.users.GetAllUsers"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	items, err := h.storage.GetAllUsers(r.Context())
+
+	if err != nil {
+		log.Error("failed to get users", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve users",
+		})
+		return
+	}
+
+	log.Info("Retrieved users successfully",
+		slog.String("url", r.URL.String()),
+		slog.Int("count", len(items)),
+	)
+
+	render.JSON(w, r, items)
 }
 
 func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +100,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.storage.CreateUser(r.Context(), user)
 	if err != nil {
 		log.Error("failed to create user", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, map[string]string{
 			"error":   "Internal server error",
 			"message": "Failed to create user",
