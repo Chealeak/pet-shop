@@ -2,10 +2,14 @@ package user
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"go-pet-shop/internal/models"
+	"go-pet-shop/internal/storage"
 	"log/slog"
 	"net/http"
 
+	"github.com/go-chi/chi"
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/render"
 )
@@ -59,6 +63,50 @@ func (h *Handler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
 	)
 
 	render.JSON(w, r, items)
+}
+
+func (h *Handler) GetUserByEmail(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.users.GetUserByEmail"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	email := chi.URLParam(r, "email")
+	if email == "" {
+		log.Warn("user email is empty")
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Email is required",
+		})
+		return
+	}
+
+	user, err := h.storage.GetUserByEmail(r.Context(), email)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("user not found", slog.String("email", email))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("User with email %s does not exist", email),
+			})
+			return
+		}
+
+		log.Error("failed to get user", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve user",
+		})
+		return
+	}
+
+	log.Info("Retrieved user successfully", slog.String("email", email))
+	render.JSON(w, r, user)
 }
 
 func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
