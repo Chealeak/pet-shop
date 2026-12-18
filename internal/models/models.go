@@ -3,28 +3,28 @@ package models
 import "time"
 
 type Product struct {
-	ID    int
-	Name  string
-	Price float64
-	Stock int // количество на складе
+	ID    int     `json:"id"`
+	Name  string  `json:"name"`
+	Price float64 `json:"price"`
+	Stock int     `json:"stock"`
 }
 
 type User struct {
-	ID    int
-	Name  string
-	Email string
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 type Order struct {
-	ID         int
-	UserID     int
-	TotalPrice float64
-	CreatedAt  time.Time
+	ID         int       `json:"id"`
+	UserID     int       `json:"user_id"`
+	TotalPrice float64   `json:"total_price"`
+	CreatedAt  time.Time `json:"created_at,omitzero"`
 }
 
 type OrderItem struct {
-	ID        int
-	OrderID   int
-	ProductID int
-	Quantity  int
+	ID        int `json:"id"`
+	OrderID   int `json:"order_id"`
+	ProductID int `json:"product_id"`
+	Quantity  int `json:"quantity"`
 }
