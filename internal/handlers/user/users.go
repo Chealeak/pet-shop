@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/go-chi/chi"
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/render"
 )
@@ -37,7 +36,17 @@ func New(log *slog.Logger, storage Users) *Handler {
 	}
 }
 
-func (h *Handler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetUsers(w http.ResponseWriter, r *http.Request) {
+	email := r.URL.Query().Get("email")
+	if email != "" {
+		h.getUserByEmail(w, r, email)
+		return
+	}
+
+	h.getAllUsers(w, r)
+}
+
+func (h *Handler) getAllUsers(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.users.GetAllUsers"
 
 	log := h.log.With(
@@ -46,7 +55,6 @@ func (h *Handler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
 	)
 
 	items, err := h.storage.GetAllUsers(r.Context())
-
 	if err != nil {
 		log.Error("failed to get users", slog.Any("error", err))
 		render.Status(r, http.StatusInternalServerError)
@@ -65,24 +73,13 @@ func (h *Handler) GetAllUsers(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, items)
 }
 
-func (h *Handler) GetUserByEmail(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) getUserByEmail(w http.ResponseWriter, r *http.Request, email string) {
 	const fn = "handlers.users.GetUserByEmail"
 
 	log := h.log.With(
 		slog.String("fn", fn),
 		slog.String("request_id", middleware.GetReqID(r.Context())),
 	)
-
-	email := chi.URLParam(r, "email")
-	if email == "" {
-		log.Warn("user email is empty")
-		render.Status(r, http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Email is required",
-		})
-		return
-	}
 
 	user, err := h.storage.GetUserByEmail(r.Context(), email)
 	if err != nil {

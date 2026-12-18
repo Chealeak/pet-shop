@@ -62,8 +62,7 @@ func main() {
 
 	userHandler := user.New(log, storage)
 	router.Post("/users", userHandler.CreateUser)
-	router.Get("/users", userHandler.GetAllUsers)
-	router.Get("/users/{email}", userHandler.GetUserByEmail)
+	router.Get("/users", userHandler.GetUsers)
 
 	// Settings and started server
 	srv := &http.Server{
