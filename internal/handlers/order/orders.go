@@ -8,13 +8,16 @@ import (
 	"go-pet-shop/internal/storage"
 	"log/slog"
 	"net/http"
+	"strconv"
 
+	"github.com/go-chi/chi"
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/render"
 )
 
 type Orders interface {
 	CreateOrder(ctx context.Context, order models.Order) (int, error)
+	GetOrderByID(ctx context.Context, id int) (models.Order, error)
 }
 
 type Handler struct {
@@ -32,6 +35,51 @@ func New(log *slog.Logger, storage Orders) *Handler {
 		log:     log,
 		storage: storage,
 	}
+}
+
+func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.GetOrderByID"
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id < 1 {
+		log.Warn("invalid order id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Order ID must be a positive number",
+		})
+		return
+	}
+
+	item, err := h.storage.GetOrderByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("order not found", slog.Int("id", id))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("Order with ID %d does not exist", id),
+			})
+			return
+		}
+
+		log.Error("failed to get order", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve order",
+		})
+		return
+	}
+
+	log.Info("Retrieved order successfully", slog.Int("id", id))
+
+	render.JSON(w, r, item)
 }
 
 func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {

@@ -67,6 +67,7 @@ func main() {
 
 	orderHandler := order.New(log, storage)
 	router.Post("/orders", orderHandler.CreateOrder)
+	router.Get("/orders/{id}", orderHandler.GetOrderByID)
 
 	// Settings and started server
 	srv := &http.Server{
