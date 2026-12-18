@@ -164,7 +164,6 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	render.Status(r, http.StatusCreated)
 	render.JSON(w, r, map[string]any{
 		"status": "User created successfully",
-		"id":     userID,
 		"user":   user,
 	})
 }
