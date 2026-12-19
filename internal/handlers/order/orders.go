@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go-pet-shop/internal/lib/validator"
 	"go-pet-shop/internal/models"
 	"go-pet-shop/internal/storage"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi"
 	"github.com/go-chi/chi/middleware"
@@ -18,6 +20,7 @@ import (
 type Orders interface {
 	CreateOrder(ctx context.Context, order models.Order) (int, error)
 	GetOrderByID(ctx context.Context, id int) (models.Order, error)
+	GetOrdersByUserEmail(ctx context.Context, email string) ([]models.Order, error)
 	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
 }
 
@@ -221,6 +224,28 @@ func (h *Handler) AddOrderItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) GetOrders(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.GetOrders"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
+	if !validator.IsValidEmail(email) {
+		log.Warn("invalid email format", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Valid email query parameter is required",
+		})
+		return
+	}
+
+	h.getOrdersByUserEmail(w, r, log, email)
+}
+
 func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.orders.GetOrderByID"
 	log := h.log.With(
@@ -264,4 +289,33 @@ func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
 	log.Info("Retrieved order successfully", slog.Int("id", id))
 
 	render.JSON(w, r, item)
+}
+
+func (h *Handler) getOrdersByUserEmail(w http.ResponseWriter, r *http.Request, log *slog.Logger, email string) {
+	orders, err := h.storage.GetOrdersByUserEmail(r.Context(), email)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("user not found", slog.String("email", email))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("User with email %s does not exist", email),
+			})
+			return
+		}
+
+		log.Error("failed to get orders", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve orders",
+		})
+		return
+	}
+
+	log.Info("Retrieved orders successfully",
+		slog.String("email", email),
+		slog.Int("count", len(orders)),
+	)
+	render.JSON(w, r, orders)
 }

@@ -66,6 +66,7 @@ func main() {
 	router.Get("/users", userHandler.GetUsers)
 
 	orderHandler := order.New(log, storage)
+	router.Get("/orders", orderHandler.GetOrders)
 	router.Get("/orders/{id}", orderHandler.GetOrderByID)
 	router.Post("/orders", orderHandler.CreateOrder)
 	router.Post("/orders/{id}/items", orderHandler.AddOrderItem)

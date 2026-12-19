@@ -135,3 +135,43 @@ func (s *Storage) GetOrderByID(ctx context.Context, id int) (models.Order, error
 
 	return order, nil
 }
+
+func (s *Storage) GetOrdersByUserEmail(ctx context.Context, email string) ([]models.Order, error) {
+	const fn = "storage.postgres.order.GetOrdersByUserEmail"
+
+	var userID int
+	err := s.db.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%s: user not found: %w", fn, storage.ErrNotFound)
+		}
+		return nil, fmt.Errorf("%s: failed to get user: %w", fn, err)
+	}
+
+	rows, err := s.db.Query(ctx,
+		`SELECT id, user_id, total_price, created_at
+		 FROM orders
+		 WHERE user_id = $1
+		 ORDER BY id`,
+		userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", fn, err)
+	}
+	defer rows.Close()
+
+	orders := make([]models.Order, 0)
+	for rows.Next() {
+		var o models.Order
+		if err := rows.Scan(&o.ID, &o.UserID, &o.TotalPrice, &o.CreatedAt); err != nil {
+			return nil, fmt.Errorf("%s: %w", fn, err)
+		}
+		orders = append(orders, o)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", fn, err)
+	}
+
+	return orders, nil
+}
