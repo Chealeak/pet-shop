@@ -18,6 +18,7 @@ import (
 type Orders interface {
 	CreateOrder(ctx context.Context, order models.Order) (int, error)
 	GetOrderByID(ctx context.Context, id int) (models.Order, error)
+	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
 }
 
 type Handler struct {
@@ -30,56 +31,16 @@ type CreateOrderRequest struct {
 	TotalPrice float64 `json:"total_price"`
 }
 
+type CreateOrderItemRequest struct {
+	ProductID int `json:"product_id"`
+	Quantity  int `json:"quantity"`
+}
+
 func New(log *slog.Logger, storage Orders) *Handler {
 	return &Handler{
 		log:     log,
 		storage: storage,
 	}
-}
-
-func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
-	const fn = "handlers.orders.GetOrderByID"
-	log := h.log.With(
-		slog.String("fn", fn),
-		slog.String("request_id", middleware.GetReqID(r.Context())),
-	)
-
-	idStr := chi.URLParam(r, "id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil || id < 1 {
-		log.Warn("invalid order id", slog.String("id", idStr))
-		render.Status(r, http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Order ID must be a positive number",
-		})
-		return
-	}
-
-	item, err := h.storage.GetOrderByID(r.Context(), id)
-	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			log.Warn("order not found", slog.Int("id", id))
-			render.Status(r, http.StatusNotFound)
-			render.JSON(w, r, map[string]string{
-				"error":   "Not found",
-				"message": fmt.Sprintf("Order with ID %d does not exist", id),
-			})
-			return
-		}
-
-		log.Error("failed to get order", slog.Any("error", err))
-		render.Status(r, http.StatusInternalServerError)
-		render.JSON(w, r, map[string]string{
-			"error":   "Internal server error",
-			"message": "Failed to retrieve order",
-		})
-		return
-	}
-
-	log.Info("Retrieved order successfully", slog.Int("id", id))
-
-	render.JSON(w, r, item)
 }
 
 func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
@@ -152,4 +113,155 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		"status": "Order created successfully",
 		"order":  order,
 	})
+}
+
+func (h *Handler) AddOrderItem(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.AddOrderItem"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	idStr := chi.URLParam(r, "id")
+	orderID, err := strconv.Atoi(idStr)
+	if err != nil || orderID < 1 {
+		log.Warn("invalid order id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Order ID must be a positive number",
+		})
+		return
+	}
+
+	log.Info("Adding new order item", slog.Int("order_id", orderID), slog.String("url", r.URL.String()))
+
+	var req CreateOrderItemRequest
+	if err := render.DecodeJSON(r.Body, &req); err != nil {
+		log.Warn("failed to decode request body", slog.Any("error", err))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid JSON payload",
+		})
+		return
+	}
+
+	if req.ProductID <= 0 || req.Quantity <= 0 {
+		log.Warn("validation failed: invalid product_id or quantity",
+			slog.Int("product_id", req.ProductID),
+			slog.Int("quantity", req.Quantity),
+		)
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Valid product_id and quantity are required",
+		})
+		return
+	}
+
+	orderItem := models.OrderItem{
+		OrderID:   orderID,
+		ProductID: req.ProductID,
+		Quantity:  req.Quantity,
+	}
+
+	orderItemID, err := h.storage.AddOrderItem(r.Context(), orderItem)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			log.Warn("order not found", slog.Int("order_id", orderID))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("Order with ID %d does not exist", orderID),
+			})
+		case errors.Is(err, storage.ErrProductNotFound):
+			log.Warn("product not found", slog.Int("product_id", req.ProductID))
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, map[string]string{
+				"error":   "Bad request",
+				"message": fmt.Sprintf("Product with ID %d does not exist", req.ProductID),
+			})
+		case errors.Is(err, storage.ErrInsufficientStock):
+			log.Warn("insufficient product stock",
+				slog.Int("product_id", req.ProductID),
+				slog.Int("requested_quantity", req.Quantity),
+			)
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, map[string]string{
+				"error":   "Conflict",
+				"message": "Insufficient stock for the requested product",
+			})
+		default:
+			log.Error("failed to add order item", slog.Any("error", err))
+			render.Status(r, http.StatusInternalServerError)
+			render.JSON(w, r, map[string]string{
+				"error":   "Internal server error",
+				"message": "Failed to add order item",
+			})
+		}
+		return
+	}
+
+	log.Info("Order item added successfully",
+		slog.Int("id", orderItemID),
+		slog.Int("order_id", orderItem.OrderID),
+		slog.Int("product_id", orderItem.ProductID),
+		slog.String("url", r.URL.String()),
+	)
+
+	orderItem.ID = orderItemID
+
+	render.Status(r, http.StatusCreated)
+	render.JSON(w, r, map[string]any{
+		"status":     "Order item added successfully",
+		"order_item": orderItem,
+	})
+}
+
+func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.GetOrderByID"
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	idStr := chi.URLParam(r, "id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil || id < 1 {
+		log.Warn("invalid order id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Order ID must be a positive number",
+		})
+		return
+	}
+
+	item, err := h.storage.GetOrderByID(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("order not found", slog.Int("id", id))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("Order with ID %d does not exist", id),
+			})
+			return
+		}
+
+		log.Error("failed to get order", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve order",
+		})
+		return
+	}
+
+	log.Info("Retrieved order successfully", slog.Int("id", id))
+
+	render.JSON(w, r, item)
 }

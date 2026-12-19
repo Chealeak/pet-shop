@@ -30,6 +30,87 @@ func (s *Storage) CreateOrder(ctx context.Context, order models.Order) (int, err
 	return id, nil
 }
 
+func (s *Storage) AddOrderItem(ctx context.Context, item models.OrderItem) (int, error) {
+	const fn = "storage.postgres.order.AddOrderItem"
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to begin tx: %w", fn, err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var price float64
+	var stock int
+	err = tx.QueryRow(ctx,
+		`SELECT price, stock FROM products WHERE id = $1 FOR UPDATE`,
+		item.ProductID,
+	).Scan(&price, &stock)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("%s: %w: product_id=%d", fn, storage.ErrProductNotFound, item.ProductID)
+		}
+		return 0, fmt.Errorf("%s: failed to get product: %w", fn, err)
+	}
+
+	if stock < item.Quantity {
+		return 0, fmt.Errorf("%s: %w: available=%d, requested=%d", fn, storage.ErrInsufficientStock, stock, item.Quantity)
+	}
+
+	_, err = tx.Exec(ctx,
+		`UPDATE products SET stock = stock - $1 WHERE id = $2`,
+		item.Quantity, item.ProductID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to update product stock: %w", fn, err)
+	}
+
+	var id int
+	err = tx.QueryRow(ctx,
+		`UPDATE order_items
+		 SET quantity = quantity + $1
+		 WHERE order_id = $2 AND product_id = $3
+		 RETURNING id`,
+		item.Quantity, item.OrderID, item.ProductID,
+	).Scan(&id)
+
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx,
+				`INSERT INTO order_items (order_id, product_id, quantity)
+				 VALUES ($1, $2, $3)
+				 RETURNING id`,
+				item.OrderID, item.ProductID, item.Quantity,
+			).Scan(&id)
+			if err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+					return 0, fmt.Errorf("%s: order not found: %w", fn, storage.ErrNotFound)
+				}
+				return 0, fmt.Errorf("%s: failed to insert order item: %w", fn, err)
+			}
+		} else {
+			return 0, fmt.Errorf("%s: failed to update order item: %w", fn, err)
+		}
+	}
+
+	itemTotal := price * float64(item.Quantity)
+	_, err = tx.Exec(ctx,
+		`UPDATE orders SET total_price = total_price + $1 WHERE id = $2`,
+		itemTotal, item.OrderID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to update order total_price: %w", fn, err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("%s: failed to commit tx: %w", fn, err)
+	}
+
+	return id, nil
+}
+
 func (s *Storage) GetOrderByID(ctx context.Context, id int) (models.Order, error) {
 	const fn = "storage.postgres.order.GetOrderByID"
 
