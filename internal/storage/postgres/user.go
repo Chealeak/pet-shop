@@ -8,6 +8,7 @@ import (
 	"go-pet-shop/internal/storage"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func (s *Storage) GetAllUsers(ctx context.Context) ([]models.User, error) {
@@ -65,9 +66,13 @@ func (s *Storage) CreateUser(ctx context.Context, user models.User) (int, error)
 	var id int
 	err := s.db.QueryRow(ctx,
 		`INSERT INTO users (name, email) VALUES ($1, $2) RETURNING id`,
-		user.Name, user.Email).Scan(&id)
-
+		user.Name, user.Email,
+	).Scan(&id)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return 0, fmt.Errorf("%s: user already exists: %w", fn, storage.ErrAlreadyExists)
+		}
 		return 0, fmt.Errorf("%s: %w", fn, err)
 	}
 
