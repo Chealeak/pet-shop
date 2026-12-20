@@ -22,6 +22,7 @@ type Orders interface {
 	GetOrderByID(ctx context.Context, id int) (models.Order, error)
 	GetOrdersByUserEmail(ctx context.Context, email string) ([]models.Order, error)
 	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
+	GetOrderItemsByOrderID(ctx context.Context, orderID int) ([]models.OrderItem, error)
 }
 
 type Handler struct {
@@ -37,6 +38,11 @@ type CreateOrderRequest struct {
 type CreateOrderItemRequest struct {
 	ProductID int `json:"product_id"`
 	Quantity  int `json:"quantity"`
+}
+
+type OrderDetailsResponse struct {
+	models.Order
+	Items []models.OrderItem `json:"items"`
 }
 
 func New(log *slog.Logger, storage Orders) *Handler {
@@ -224,28 +230,6 @@ func (h *Handler) AddOrderItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) GetOrders(w http.ResponseWriter, r *http.Request) {
-	const fn = "handlers.orders.GetOrders"
-
-	log := h.log.With(
-		slog.String("fn", fn),
-		slog.String("request_id", middleware.GetReqID(r.Context())),
-	)
-
-	email := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("email")))
-	if !validator.IsValidEmail(email) {
-		log.Warn("invalid email format", slog.String("email", email))
-		render.Status(r, http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Valid email query parameter is required",
-		})
-		return
-	}
-
-	h.getOrdersByUserEmail(w, r, log, email)
-}
-
 func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.orders.GetOrderByID"
 	log := h.log.With(
@@ -265,7 +249,7 @@ func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item, err := h.storage.GetOrderByID(r.Context(), id)
+	order, err := h.storage.GetOrderByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			log.Warn("order not found", slog.Int("id", id))
@@ -286,12 +270,46 @@ func (h *Handler) GetOrderByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Info("Retrieved order successfully", slog.Int("id", id))
+	items, err := h.storage.GetOrderItemsByOrderID(r.Context(), id)
+	if err != nil {
+		log.Error("failed to get order items", slog.Int("order_id", id), slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve order items",
+		})
+		return
+	}
 
-	render.JSON(w, r, item)
+	log.Info("Retrieved order details successfully",
+		slog.Int("id", id),
+		slog.Int("items_count", len(items)),
+	)
+
+	render.JSON(w, r, OrderDetailsResponse{
+		Order: order,
+		Items: items,
+	})
 }
 
-func (h *Handler) getOrdersByUserEmail(w http.ResponseWriter, r *http.Request, log *slog.Logger, email string) {
+func (h *Handler) GetOrdersByUserEmail(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.GetOrdersByUserEmail"
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	email := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "email")))
+	if !validator.IsValidEmail(email) {
+		log.Warn("invalid email parameter", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid email format",
+		})
+		return
+	}
+
 	orders, err := h.storage.GetOrdersByUserEmail(r.Context(), email)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
@@ -317,5 +335,6 @@ func (h *Handler) getOrdersByUserEmail(w http.ResponseWriter, r *http.Request, l
 		slog.String("email", email),
 		slog.Int("count", len(orders)),
 	)
+
 	render.JSON(w, r, orders)
 }
