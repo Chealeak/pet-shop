@@ -23,6 +23,7 @@ type Orders interface {
 	GetOrdersByUserEmail(ctx context.Context, email string) ([]models.Order, error)
 	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
 	GetOrderItemsByOrderID(ctx context.Context, orderID int) ([]models.OrderItem, error)
+	PlaceOrder(ctx context.Context, userEmail string, items []models.OrderItem) (orderID int, err error)
 }
 
 type Handler struct {
@@ -43,6 +44,16 @@ type CreateOrderItemRequest struct {
 type OrderDetailsResponse struct {
 	models.Order
 	Items []models.OrderItem `json:"items"`
+}
+
+type CheckoutItemRequest struct {
+	ProductID int `json:"product_id"`
+	Quantity  int `json:"quantity"`
+}
+
+type PlaceOrderRequest struct {
+	Email string                `json:"email"`
+	Items []CheckoutItemRequest `json:"items"`
 }
 
 func New(log *slog.Logger, storage Orders) *Handler {
@@ -337,4 +348,115 @@ func (h *Handler) GetOrdersByUserEmail(w http.ResponseWriter, r *http.Request) {
 	)
 
 	render.JSON(w, r, orders)
+}
+
+func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.PlaceOrder"
+
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	log.Info("Placing new order", slog.String("url", r.URL.String()))
+
+	var req PlaceOrderRequest
+	if err := render.DecodeJSON(r.Body, &req); err != nil {
+		log.Warn("failed to decode request body", slog.Any("error", err))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid JSON payload",
+		})
+		return
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !validator.IsValidEmail(email) {
+		log.Warn("invalid email parameter", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid email format",
+		})
+		return
+	}
+
+	if len(req.Items) == 0 {
+		log.Warn("validation failed: empty items list")
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Order must contain at least one item",
+		})
+		return
+	}
+
+	items := make([]models.OrderItem, 0, len(req.Items))
+	for _, item := range req.Items {
+		if item.ProductID <= 0 || item.Quantity <= 0 {
+			log.Warn("validation failed: invalid product_id or quantity",
+				slog.Int("product_id", item.ProductID),
+				slog.Int("quantity", item.Quantity),
+			)
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, map[string]string{
+				"error":   "Bad request",
+				"message": "Each item must have positive product_id and quantity",
+			})
+			return
+		}
+
+		items = append(items, models.OrderItem{
+			ProductID: item.ProductID,
+			Quantity:  item.Quantity,
+		})
+	}
+
+	orderID, err := h.storage.PlaceOrder(r.Context(), email, items)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			log.Warn("user not found", slog.String("email", email))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("User with email %s does not exist", email),
+			})
+		case errors.Is(err, storage.ErrProductNotFound):
+			log.Warn("one or more products not found", slog.String("email", email))
+			render.Status(r, http.StatusBadRequest)
+			render.JSON(w, r, map[string]string{
+				"error":   "Bad request",
+				"message": "One or more products in the order do not exist",
+			})
+		case errors.Is(err, storage.ErrInsufficientStock):
+			log.Warn("insufficient product stock", slog.String("email", email))
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, map[string]string{
+				"error":   "Conflict",
+				"message": "Insufficient stock for one or more products",
+			})
+		default:
+			log.Error("failed to place order", slog.Any("error", err))
+			render.Status(r, http.StatusInternalServerError)
+			render.JSON(w, r, map[string]string{
+				"error":   "Internal server error",
+				"message": "Failed to place order",
+			})
+		}
+		return
+	}
+
+	log.Info("Order placed successfully",
+		slog.Int("order_id", orderID),
+		slog.String("user_email", email),
+		slog.String("url", r.URL.String()),
+	)
+
+	render.Status(r, http.StatusCreated)
+	render.JSON(w, r, map[string]any{
+		"status":   "Order placed successfully",
+		"order_id": orderID,
+	})
 }

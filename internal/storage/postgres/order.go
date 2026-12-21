@@ -208,3 +208,106 @@ func (s *Storage) GetOrderItemsByOrderID(ctx context.Context, orderID int) ([]mo
 
 	return items, nil
 }
+
+func (s *Storage) PlaceOrder(ctx context.Context, userEmail string, items []models.OrderItem) (orderID int, err error) {
+	const fn = "storage.postgres.order.PlaceOrder"
+
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to begin tx: %w", fn, err)
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var userID int
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, userEmail).Scan(&userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("%s: user not found: %w", fn, storage.ErrNotFound)
+		}
+		return 0, fmt.Errorf("%s: failed to get user: %w", fn, err)
+	}
+
+	var totalPrice float64
+	for _, v := range items {
+		var price float64
+		var stock int
+		err = tx.QueryRow(ctx,
+			`SELECT price, stock FROM products WHERE id = $1 FOR UPDATE`,
+			v.ProductID,
+		).Scan(&price, &stock)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return 0, fmt.Errorf("%s: %w: product_id=%d", fn, storage.ErrProductNotFound, v.ProductID)
+			}
+			return 0, fmt.Errorf("%s: failed to get product: %w", fn, err)
+		}
+
+		if stock < v.Quantity {
+			return 0, fmt.Errorf("%s: %w: product_id=%d, available=%d, requested=%d",
+				fn, storage.ErrInsufficientStock, v.ProductID, stock, v.Quantity)
+		}
+
+		res, err := tx.Exec(ctx,
+			`UPDATE products SET stock = stock - $1 WHERE id = $2 AND stock >= $1`,
+			v.Quantity, v.ProductID,
+		)
+		if err != nil {
+			return 0, fmt.Errorf("%s: failed to update product stock: %w", fn, err)
+		}
+		if res.RowsAffected() == 0 {
+			return 0, fmt.Errorf("%s: %w: product_id=%d", fn, storage.ErrInsufficientStock, v.ProductID)
+		}
+
+		totalPrice += price * float64(v.Quantity)
+	}
+
+	err = tx.QueryRow(ctx,
+		`INSERT INTO orders (user_id, total_price) VALUES ($1, $2) RETURNING id`,
+		userID, totalPrice,
+	).Scan(&orderID)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to insert order: %w", fn, err)
+	}
+
+	for _, v := range items {
+		var itemID int
+		err = tx.QueryRow(ctx,
+			`UPDATE order_items
+			 SET quantity = quantity + $1
+			 WHERE order_id = $2 AND product_id = $3
+			 RETURNING id`,
+			v.Quantity, orderID, v.ProductID,
+		).Scan(&itemID)
+
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				_, err = tx.Exec(ctx,
+					`INSERT INTO order_items (order_id, product_id, quantity)
+					 VALUES ($1, $2, $3)`,
+					orderID, v.ProductID, v.Quantity,
+				)
+				if err != nil {
+					return 0, fmt.Errorf("%s: failed to insert order item: %w", fn, err)
+				}
+			} else {
+				return 0, fmt.Errorf("%s: failed to update order item: %w", fn, err)
+			}
+		}
+	}
+
+	_, err = tx.Exec(ctx,
+		`INSERT INTO transactions (order_id, amount, status) VALUES ($1, $2, $3)`,
+		orderID, totalPrice, "completed",
+	)
+	if err != nil {
+		return 0, fmt.Errorf("%s: failed to insert transaction: %w", fn, err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("%s: failed to commit tx: %w", fn, err)
+	}
+
+	return orderID, nil
+}
