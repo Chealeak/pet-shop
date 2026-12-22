@@ -311,3 +311,81 @@ func (s *Storage) PlaceOrder(ctx context.Context, userEmail string, items []mode
 
 	return orderID, nil
 }
+
+func (s *Storage) GetUserOrderHistory(ctx context.Context, email string) ([]models.OrderDetail, error) {
+	const fn = "storage.postgres.order.GetUserOrderHistory"
+
+	var exists bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`, email).Scan(&exists)
+	if err != nil {
+		return nil, fmt.Errorf("%s: failed to check user existence: %w", fn, err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("%s: user not found: %w", fn, storage.ErrNotFound)
+	}
+
+	rows, err := s.db.Query(ctx,
+		`SELECT 
+			o.id, 
+			o.user_id, 
+			o.total_price, 
+			o.created_at,
+			COALESCE(t.status, 'unpaid') AS transaction_status,
+			COALESCE(oi.id, 0) AS item_id, 
+			COALESCE(oi.product_id, 0) AS product_id, 
+			COALESCE(oi.quantity, 0) AS quantity, 
+			COALESCE(p.name, '') AS product_name, 
+			COALESCE(p.price, 0) AS product_price
+		FROM orders o
+		JOIN users u ON o.user_id = u.id
+		LEFT JOIN transactions t ON t.order_id = o.id
+		LEFT JOIN order_items oi ON o.id = oi.order_id
+		LEFT JOIN products p ON oi.product_id = p.id
+		WHERE u.email = $1
+		ORDER BY o.id, oi.id`,
+		email,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", fn, err)
+	}
+	defer rows.Close()
+
+	orderDetails := make([]models.OrderDetail, 0)
+
+	for rows.Next() {
+		var od models.OrderDetail
+		var item models.OrderItemDetail
+
+		err := rows.Scan(
+			&od.ID,
+			&od.UserID,
+			&od.TotalPrice,
+			&od.CreatedAt,
+			&od.TransactionStatus,
+			&item.ID,
+			&item.ProductID,
+			&item.Quantity,
+			&item.ProductName,
+			&item.ProductPrice,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", fn, err)
+		}
+
+		if len(orderDetails) == 0 || orderDetails[len(orderDetails)-1].ID != od.ID {
+			od.Items = make([]models.OrderItemDetail, 0)
+			orderDetails = append(orderDetails, od)
+		}
+
+		if item.ID != 0 {
+			lastIdx := len(orderDetails) - 1
+			orderDetails[lastIdx].Items = append(orderDetails[lastIdx].Items, item)
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", fn, err)
+	}
+
+	return orderDetails, nil
+}

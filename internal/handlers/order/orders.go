@@ -24,6 +24,7 @@ type Orders interface {
 	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
 	GetOrderItemsByOrderID(ctx context.Context, orderID int) ([]models.OrderItem, error)
 	PlaceOrder(ctx context.Context, userEmail string, items []models.OrderItem) (orderID int, err error)
+	GetUserOrderHistory(ctx context.Context, email string) ([]models.OrderDetail, error)
 }
 
 type Handler struct {
@@ -459,4 +460,51 @@ func (h *Handler) PlaceOrder(w http.ResponseWriter, r *http.Request) {
 		"status":   "Order placed successfully",
 		"order_id": orderID,
 	})
+}
+
+func (h *Handler) GetUserOrderHistory(w http.ResponseWriter, r *http.Request) {
+	const fn = "handlers.orders.GetUserOrderHistory"
+	log := h.log.With(
+		slog.String("fn", fn),
+		slog.String("request_id", middleware.GetReqID(r.Context())),
+	)
+
+	email := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "email")))
+	if !validator.IsValidEmail(email) {
+		log.Warn("invalid email parameter", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid email format",
+		})
+		return
+	}
+
+	ordersDetails, err := h.storage.GetUserOrderHistory(r.Context(), email)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			log.Warn("user not found", slog.String("email", email))
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]string{
+				"error":   "Not found",
+				"message": fmt.Sprintf("User with email %s does not exist", email),
+			})
+			return
+		}
+
+		log.Error("failed to get orders", slog.Any("error", err))
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, map[string]string{
+			"error":   "Internal server error",
+			"message": "Failed to retrieve orders",
+		})
+		return
+	}
+
+	log.Info("Retrieved orders details successfully",
+		slog.String("email", email),
+		slog.Int("count", len(ordersDetails)),
+	)
+
+	render.JSON(w, r, ordersDetails)
 }

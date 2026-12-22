@@ -28,3 +28,17 @@ type OrderItem struct {
 	ProductID int `json:"product_id"`
 	Quantity  int `json:"quantity"`
 }
+
+type OrderItemDetail struct {
+	ID           int     `json:"id"`
+	ProductID    int     `json:"product_id"`
+	ProductName  string  `json:"product_name"`
+	ProductPrice float64 `json:"product_price"`
+	Quantity     int     `json:"quantity"`
+}
+
+type OrderDetail struct {
+	Order
+	Items             []OrderItemDetail `json:"items"`
+	TransactionStatus string            `json:"transaction_status"`
+}
