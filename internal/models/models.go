@@ -9,6 +9,11 @@ type Product struct {
 	Stock int     `json:"stock"`
 }
 
+type PopularProduct struct {
+	Product
+	TotalSold int `json:"total_sold"`
+}
+
 type User struct {
 	ID    int    `json:"id"`
 	Name  string `json:"name"`
