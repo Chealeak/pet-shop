@@ -1,182 +1,123 @@
 # Go Pet Shop
 
-**Go Pet Shop** is a learning project: a pet-supply store API written in Go with PostgreSQL. It is meant for practicing SQL, transactions, and a small REST API.
+Go Pet Shop is a learning project that implements a pet-supply store REST API in Go and PostgreSQL. It explores SQL, HTTP handlers, database transactions, and reporting through four successive versions.
 
-The repository has two branches that cover the same product handlers with different ways of mocking the storage layer: `tests-manual` and `tests-mockery`.
+## Versions
 
-## Idea
-
-The project models a classic online shop: products, users, orders, and payments. The goal is the full path from the database and CRUD operations through transactions and simple analytics.
-
-What is implemented now is product CRUD plus a health check. Models for users, orders, and order items are already in the code; their handlers are part of the later versions of the assignment.
-
-## Features
-
-- Manage products: create, update, delete, list, and fetch one product.
-- Users: registration, list, and fetch one user.
-- Create orders and add line items.
-- Place an order inside a transaction: decrease stock, create the order, its items, and a payment record.
-- Order history and analytics (popular products, order and payment details).
-- Health check for the server.
+The Git branches `v1`, `v2`, `v3`, and `v4` represent successive stages. Each version builds on the previous one. The sections below describe the functionality available at this stage.
 
 ## Stack
 
 - **Go** — application language.
-- **PostgreSQL** — database.
-- **chi** — HTTP router.
-- **pgx** — PostgreSQL driver.
+- **PostgreSQL** and **pgx** — database and driver.
+- **chi** and **chi/render** — routing and JSON responses.
 - **golang-migrate** — database migrations.
-- **cleanenv** — configuration.
-- **testify** — assertions and, on `tests-mockery`, generated mocks.
-- **mockery** — mock generator used on `tests-mockery`.
-- **golangci-lint** — static analysis.
-- **Task** — task runner for migrations and the linter.
+- **cleanenv** and **godotenv** — configuration.
+- **testify** and **mockery** — assertions and generated product storage mocks.
+- **golangci-lint** and **Task** — linting and task execution.
 
 ## Layout
 
-```
+```text
 pet-shop/
 ├── cmd/
 │   ├── app/          # HTTP server
-│   └── migrator/     # migration runner
-├── config/           # local.yaml, dev.yaml
+│   └── migrator/     # Migration runner
+├── config/           # Environment-specific YAML configuration
 ├── internal/
-│   ├── config/
-│   ├── handlers/     # HTTP handlers (product, health)
-│   ├── lib/logger/
-│   ├── models/
-│   └── storage/      # storage interface and postgres implementation
-├── migrations/
+│   ├── config/       # Configuration loading
+│   ├── handlers/     # HTTP handlers
+│   ├── lib/          # Shared helpers
+│   ├── models/       # Domain models
+│   └── storage/      # Storage errors and PostgreSQL implementation
+├── migrations/       # SQL migrations
 ├── .env.example
 ├── docker-compose.yml
 ├── Taskfile.yaml
 └── go.mod
 ```
 
-On `tests-manual` the hand-written mock lives next to the handler:
+## Run locally
 
-```
-internal/handlers/product/product_mock.go
-```
+Requirements are Go 1.24 or newer, Docker with Compose, and [Task](https://taskfile.dev/) if you want to use the task commands.
 
-On `tests-mockery` the mock is generated:
-
-```
-internal/handlers/product/mocks/Products.go
-```
-
-## Run the app
-
-1. Clone the repository and enter it.
-
-2. Copy the env template and set the database user, password, and name:
+1. Copy the environment template if you do not already have a `.env` file:
 
    ```bash
    cp .env.example .env
    ```
 
-3. Start PostgreSQL and apply migrations:
+2. Set `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` in `.env`. For the app running on the host, set `DATABASE_URL` to a connection string using `localhost:5432` and the same credentials. The Compose app needs the hostname `postgres` instead. Keep real credentials out of Git.
+
+3. Start PostgreSQL and apply the migrations:
 
    ```bash
    docker compose up -d postgres
    task migrate
    ```
 
-   `task migrate` runs `go run cmd/migrator/main.go` against `./migrations`. The task reads `.env`.
+   The task runs `go run cmd/migrator/main.go --migrations-path ./migrations`. Without Task, run that command directly after setting `DATABASE_URL` in the environment or `.env`.
 
-4. Start the server. It loads `config/local.yaml` unless `APP_ENV` selects another config:
+4. Start the server from the repository root:
 
    ```bash
    go run ./cmd/app
    ```
 
-5. The API listens on `http://localhost:8080`. Check it with `GET /health`.
+The default configuration is `config/local.yaml`. Set `APP_ENV=dev` to load `config/dev.yaml`. The local API is available at `http://localhost:8080`; use `GET /health` to check the server.
 
-To run the app and the database together:
+### Run with Docker Compose
+
+With `.env` configured for Compose and `DATABASE_URL` pointing to `postgres:5432`, run:
 
 ```bash
 docker compose up -d --build
 ```
 
-In that setup the app uses `config/dev.yaml`.
+The app container runs migrations before starting the server. Stop the services with `docker compose down`. The database volume is retained by default.
 
-Product routes:
+## Tests and linting
 
-| Method | Path | Description |
-| --- | --- | --- |
-| GET | `/health` | Health check |
-| GET | `/products` | List products |
-| POST | `/products` | Create a product |
-| PUT | `/products/{id}` | Update a product |
-| DELETE | `/products/{id}` | Delete a product |
-
-## Tests
-
-Handler tests do not touch PostgreSQL. They call the product handler with `httptest` and a fake `Products` storage. Both branches cover the same cases: success, invalid input, and a storage error for list, create, update, and delete.
-
-Run them from the repository root:
-
-```bash
-go test ./internal/handlers/product/ -count=1
-```
-
-Verbose output:
-
-```bash
-go test ./internal/handlers/product/ -v -count=1
-```
-
-All packages:
+Run all Go tests from the repository root:
 
 ```bash
 go test ./... -count=1
 ```
 
-### `tests-manual`
+Product handler tests use `httptest` and a mock storage implementation, so they do not require PostgreSQL:
 
-The mock is written by hand in `internal/handlers/product/product_mock.go`. `ProductsMock` implements `Products` and stores one function field per method (`GetAllProductsFunc`, `CreateProductFunc`, and so on).
-
-A test fills in only the method it cares about. The handler calls that function, and the test checks arguments inside it. If a field is left nil, the method returns a zero value and a nil error. Nothing records whether a method was called, so a test that must prove the storage was not touched puts `t.Fatal` inside the function.
-
-```go
-mock := &ProductsMock{
-    CreateProductFunc: func(ctx context.Context, product models.Product) (int, error) {
-        return 1, nil
-    },
-}
-
-handler := New(slog.Default(), mock)
+```bash
+go test ./internal/handlers/product/ -v -count=1
 ```
 
-There is no generator on this branch. When `Products` gains or changes a method, update `product_mock.go` yourself.
-
-### `tests-mockery`
-
-The mock is generated by [mockery](https://github.com/vektra/mockery) v2.53.7 and uses `testify/mock`. It lives in `internal/handlers/product/mocks/Products.go`. Do not edit that file: the header says it is generated.
-
-Tests build the mock with `mocks.NewProducts(t)` and describe calls with `On` / `Return`. `Once()` requires the call to happen exactly once. `NewProducts(t)` registers a cleanup that fails the test when an expected call is missing or an unexpected call is made. `mock.Anything` matches any argument; a concrete value matches only that value.
-
-```go
-productsMock := mocks.NewProducts(t)
-productsMock.On("CreateProduct", mock.Anything, payload).
-    Return(1, nil).
-    Once()
-
-handler := New(slog.Default(), productsMock)
-```
-
-The generate directive is on the `Products` interface in `internal/handlers/product/products.go`:
-
-```go
-//go:generate go run github.com/vektra/mockery/v2@v2.53.7 --name=Products
-```
-
-### Regenerate mocks
-
-Only `tests-mockery` has generated mocks. After changing the `Products` interface, regenerate from the repository root:
+The repository also has `tests-manual` and `tests-mockery` branches demonstrating hand-written and generated mocks. The versioned branches use the generated `Products` mock in `internal/handlers/product/mocks/Products.go`. After changing the interface, regenerate it with:
 
 ```bash
 go generate ./internal/handlers/product/
 ```
 
-`go generate` runs mockery at the version pinned in the directive and writes `internal/handlers/product/mocks/Products.go`. Commit the updated file together with the interface change. `tests-manual` has nothing to regenerate.
+The generation directive pins mockery to v2.53.7. Run `task linter` to invoke golangci-lint.
+
+## v1 — Products and users
+
+v1 provides the shop's foundation. The API manages products and users in PostgreSQL, with a health endpoint for checking that the HTTP server is running.
+
+- Product CRUD lets clients create, list, retrieve, update, and delete products. Input validation rejects invalid IDs and negative prices or stock.
+- User creation, listing, and lookup by email provide a way to identify customers.
+- The initial migration creates tables for users, products, orders, order items, and transactions. The order and transaction tables prepare the schema for later stages.
+
+### v1 endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | Check server health |
+| GET | `/products` | List products |
+| GET | `/products/{id}` | Retrieve a product |
+| POST | `/products` | Create a product |
+| PUT | `/products/{id}` | Update a product |
+| DELETE | `/products/{id}` | Delete a product |
+| POST | `/users` | Create a user |
+| GET | `/users` | List users |
+| GET | `/users/{email}` | Find a user by email |
+
+For example, create a product with a JSON body such as `{"name":"Dog food","price":12.5,"stock":20}` and a user with `{"name":"Alex","email":"alex@example.com"}`.
