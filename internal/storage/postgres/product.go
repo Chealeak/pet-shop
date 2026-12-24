@@ -8,6 +8,7 @@ import (
 	"go-pet-shop/internal/storage"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ❗ Памятка - Контекст не должен создаваться через context.Background() внутри методов.
@@ -24,7 +25,7 @@ func (s *Storage) GetAllProducts(ctx context.Context) ([]models.Product, error) 
 	}
 	defer rows.Close()
 
-	var products []models.Product
+	products := make([]models.Product, 0)
 	for rows.Next() {
 		var p models.Product
 		if err := rows.Scan(&p.ID, &p.Name, &p.Price, &p.Stock); err != nil {
@@ -47,7 +48,7 @@ func (s *Storage) GetProductByID(ctx context.Context, id int) (models.Product, e
 	var product models.Product
 	err := s.db.QueryRow(
 		ctx,
-		`SELECT id, name, price, stock FROM products WHERE id=$1`,
+		`SELECT id, name, price, stock FROM products WHERE id = $1`,
 		id,
 	).Scan(
 		&product.ID,
@@ -73,8 +74,8 @@ func (s *Storage) CreateProduct(ctx context.Context, p models.Product) (int, err
 	var id int
 	err := s.db.QueryRow(ctx,
 		`INSERT INTO products (name, price, stock) VALUES ($1, $2, $3) RETURNING id`,
-		p.Name, p.Price, p.Stock).Scan(&id)
-
+		p.Name, p.Price, p.Stock,
+	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", fn, err)
 	}
@@ -86,10 +87,12 @@ func (s *Storage) CreateProduct(ctx context.Context, p models.Product) (int, err
 func (s *Storage) DeleteProduct(ctx context.Context, id int) error {
 	const fn = "storage.postgres.product.DeleteProduct"
 
-	cmd, err := s.db.Exec(ctx,
-		`DELETE FROM products WHERE id = $1`,
-		id)
+	cmd, err := s.db.Exec(ctx, `DELETE FROM products WHERE id = $1`, id)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return fmt.Errorf("%s: product is used in orders: %w", fn, storage.ErrConflict)
+		}
 		return fmt.Errorf("%s: %w", fn, err)
 	}
 
@@ -106,7 +109,8 @@ func (s *Storage) UpdateProduct(ctx context.Context, p models.Product) error {
 
 	cmd, err := s.db.Exec(ctx,
 		`UPDATE products SET name = $1, price = $2, stock = $3 WHERE id = $4`,
-		p.Name, p.Price, p.Stock, p.ID)
+		p.Name, p.Price, p.Stock, p.ID,
+	)
 	if err != nil {
 		return fmt.Errorf("%s: %w", fn, err)
 	}
