@@ -90,8 +90,8 @@ func TestCreateProduct_Success(t *testing.T) {
 	handler := New(slog.Default(), productsMock)
 	handler.CreateProduct(w, req)
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", w.Code)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d", w.Code)
 	}
 
 	var resp struct {
@@ -294,8 +294,9 @@ func TestDeleteProduct_BadRequest(t *testing.T) {
 		invalidID   string
 		expectedMsg string
 	}{
-		{invalidID: "", expectedMsg: "Product ID is required"},
-		{invalidID: "abc", expectedMsg: "Product ID must be a number"},
+		{invalidID: "", expectedMsg: "Product ID must be a positive number"},
+		{invalidID: "abc", expectedMsg: "Product ID must be a positive number"},
+		{invalidID: "0", expectedMsg: "Product ID must be a positive number"},
 	}
 
 	for _, tc := range cases {

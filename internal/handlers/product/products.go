@@ -36,6 +36,7 @@ func New(log *slog.Logger, storage Products) *Handler {
 		storage: storage,
 	}
 }
+
 func (h *Handler) GetAllProducts(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.products.GetAllProducts"
 	log := h.log.With(
@@ -44,10 +45,9 @@ func (h *Handler) GetAllProducts(w http.ResponseWriter, r *http.Request) {
 	)
 
 	items, err := h.storage.GetAllProducts(r.Context())
-
 	if err != nil {
 		log.Error("failed to get products", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, map[string]string{
 			"error":   "Internal server error",
 			"message": "Failed to retrieve products",
@@ -110,7 +110,6 @@ func (h *Handler) GetProductByID(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.products.CreateProduct"
-
 	log := h.log.With(
 		slog.String("fn", fn),
 		slog.String("request_id", middleware.GetReqID(r.Context())),
@@ -120,8 +119,8 @@ func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 
 	var product models.Product
 	if err := render.DecodeJSON(r.Body, &product); err != nil {
-		log.Error("failed to decode request body", slog.Any("error", err))
-		w.WriteHeader(http.StatusBadRequest)
+		log.Warn("failed to decode request body", slog.Any("error", err))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
 			"message": "Invalid JSON payload",
@@ -129,42 +128,21 @@ func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Валидация
-	if product.Name == "" {
-		log.Error("product name is empty")
-		w.WriteHeader(http.StatusBadRequest)
+	product.Name = strings.TrimSpace(product.Name)
+	if msg := validateProduct(product); msg != "" {
+		log.Warn("validation failed", slog.String("reason", msg))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Product name is required",
+			"message": msg,
 		})
 		return
 	}
 
-	if product.Price < 0 {
-		log.Error("product price is negative", slog.Float64("price", product.Price))
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product price cannot be negative",
-		})
-		return
-	}
-
-	if product.Stock < 0 {
-		log.Error("product stock is negative", slog.Int("stock", product.Stock))
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product stock cannot be negative",
-		})
-		return
-	}
-
-	// Создаем продукт
 	productID, err := h.storage.CreateProduct(r.Context(), product)
 	if err != nil {
 		log.Error("failed to create product", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, map[string]string{
 			"error":   "Internal server error",
 			"message": "Failed to create product",
@@ -178,9 +156,9 @@ func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 		slog.String("url", r.URL.String()),
 	)
 
-	// Возвращаем созданный продукт с его ID
 	product.ID = productID
-	render.JSON(w, r, map[string]interface{}{
+	render.Status(r, http.StatusCreated)
+	render.JSON(w, r, map[string]any{
 		"status":  "Product created successfully",
 		"id":      productID,
 		"product": product,
@@ -189,59 +167,49 @@ func (h *Handler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.products.DeleteProduct"
-
 	log := h.log.With(
 		slog.String("fn", fn),
 		slog.String("request_id", middleware.GetReqID(r.Context())),
 	)
 
-	log.Info("Deleting product", slog.String("url", r.URL.String()))
-
 	idStr := chi.URLParam(r, "id")
-	if idStr == "" {
-		log.Error("empty id")
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product ID is required",
-		})
-		return
-	}
-
-	// Конвертируем ID в int
 	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		log.Error("invalid id format", slog.Any("error", err), slog.String("id", idStr))
-		w.WriteHeader(http.StatusBadRequest)
+	if err != nil || id < 1 {
+		log.Warn("invalid product id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Product ID must be a number",
+			"message": "Product ID must be a positive number",
 		})
 		return
 	}
 
-	// Удаляем продукт
 	if err := h.storage.DeleteProduct(r.Context(), id); err != nil {
-		// Проверяем, является ли ошибка "не найдено" с помощью strings.Contains
-		if strings.Contains(strings.ToLower(err.Error()), "not found") ||
-			strings.Contains(strings.ToLower(err.Error()), "no rows") ||
-			strings.Contains(strings.ToLower(err.Error()), "rows affected: 0") {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
 			log.Warn("product not found for deletion", slog.Int("id", id))
-			w.WriteHeader(http.StatusNotFound)
-			render.JSON(w, r, map[string]interface{}{
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]any{
 				"error":   "Not found",
 				"message": fmt.Sprintf("Product with ID %d does not exist", id),
 				"id":      id,
 			})
-			return
+		case errors.Is(err, storage.ErrConflict):
+			log.Warn("cannot delete product referenced in orders", slog.Int("id", id))
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, map[string]any{
+				"error":   "Conflict",
+				"message": fmt.Sprintf("Product with ID %d cannot be deleted because it exists in orders", id),
+				"id":      id,
+			})
+		default:
+			log.Error("failed to delete product", slog.Any("error", err))
+			render.Status(r, http.StatusInternalServerError)
+			render.JSON(w, r, map[string]string{
+				"error":   "Internal server error",
+				"message": "Failed to delete product",
+			})
 		}
-
-		log.Error("failed to delete product", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
-		render.JSON(w, r, map[string]string{
-			"error":   "Internal server error",
-			"message": "Failed to delete product",
-		})
 		return
 	}
 
@@ -250,7 +218,7 @@ func (h *Handler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
 		slog.String("url", r.URL.String()),
 	)
 
-	render.JSON(w, r, map[string]interface{}{
+	render.JSON(w, r, map[string]any{
 		"status":  "Product deleted successfully",
 		"id":      id,
 		"message": fmt.Sprintf("Product with ID %d has been deleted", id),
@@ -259,43 +227,27 @@ func (h *Handler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.products.UpdateProduct"
-
 	log := h.log.With(
 		slog.String("fn", fn),
 		slog.String("request_id", middleware.GetReqID(r.Context())),
 	)
 
-	log.Info("Updating product", slog.String("url", r.URL.String()))
-
-	// Получаем ID из URL
 	idStr := chi.URLParam(r, "id")
-	if idStr == "" {
-		log.Error("empty id in URL")
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product ID is required",
-		})
-		return
-	}
-
-	// Конвертируем ID в int
 	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		log.Error("invalid id format", slog.Any("error", err), slog.String("id", idStr))
-		w.WriteHeader(http.StatusBadRequest)
+	if err != nil || id < 1 {
+		log.Warn("invalid product id", slog.String("id", idStr))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Product ID must be a number",
+			"message": "Product ID must be a positive number",
 		})
 		return
 	}
 
-	// Декодируем тело запроса
 	var product models.Product
 	if err := render.DecodeJSON(r.Body, &product); err != nil {
-		log.Error("failed to decode request body", slog.Any("error", err))
-		w.WriteHeader(http.StatusBadRequest)
+		log.Warn("failed to decode request body", slog.Any("error", err))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
 			"message": "Invalid JSON payload",
@@ -303,49 +255,23 @@ func (h *Handler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Устанавливаем ID из URL (переопределяем ID из тела, если он там был)
 	product.ID = id
-
-	// Валидация
-	if product.Name == "" {
-		log.Error("product name is empty")
-		w.WriteHeader(http.StatusBadRequest)
+	product.Name = strings.TrimSpace(product.Name)
+	if msg := validateProduct(product); msg != "" {
+		log.Warn("validation failed", slog.String("reason", msg))
+		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Product name is required",
+			"message": msg,
 		})
 		return
 	}
 
-	if product.Price < 0 {
-		log.Error("product price is negative", slog.Float64("price", product.Price))
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product price cannot be negative",
-		})
-		return
-	}
-
-	if product.Stock < 0 {
-		log.Error("product stock is negative", slog.Int("stock", product.Stock))
-		w.WriteHeader(http.StatusBadRequest)
-		render.JSON(w, r, map[string]string{
-			"error":   "Bad request",
-			"message": "Product stock cannot be negative",
-		})
-		return
-	}
-
-	// Обновляем продукт
 	if err := h.storage.UpdateProduct(r.Context(), product); err != nil {
-		// Проверяем, является ли ошибка "не найдено" с помощью strings.Contains
-		if strings.Contains(strings.ToLower(err.Error()), "not found") ||
-			strings.Contains(strings.ToLower(err.Error()), "no rows") ||
-			strings.Contains(strings.ToLower(err.Error()), "rows affected: 0") {
+		if errors.Is(err, storage.ErrNotFound) {
 			log.Warn("product not found for update", slog.Int("id", id))
-			w.WriteHeader(http.StatusNotFound)
-			render.JSON(w, r, map[string]interface{}{
+			render.Status(r, http.StatusNotFound)
+			render.JSON(w, r, map[string]any{
 				"error":   "Not found",
 				"message": fmt.Sprintf("Product with ID %d does not exist", id),
 				"id":      id,
@@ -354,7 +280,7 @@ func (h *Handler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		}
 
 		log.Error("failed to update product", slog.Any("error", err))
-		w.WriteHeader(http.StatusInternalServerError)
+		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, map[string]string{
 			"error":   "Internal server error",
 			"message": "Failed to update product",
@@ -368,10 +294,22 @@ func (h *Handler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		slog.String("url", r.URL.String()),
 	)
 
-	// Возвращаем обновленный продукт
-	render.JSON(w, r, map[string]interface{}{
+	render.JSON(w, r, map[string]any{
 		"status":  "Product updated successfully",
 		"id":      id,
 		"product": product,
 	})
+}
+
+func validateProduct(p models.Product) string {
+	if p.Name == "" {
+		return "Product name is required"
+	}
+	if p.Price < 0 {
+		return "Product price cannot be negative"
+	}
+	if p.Stock < 0 {
+		return "Product stock cannot be negative"
+	}
+	return ""
 }
