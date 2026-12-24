@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go-pet-shop/internal/lib/validator"
 	"go-pet-shop/internal/models"
 	"go-pet-shop/internal/storage"
 	"log/slog"
 	"net/http"
+	"strings"
 
+	"github.com/go-chi/chi"
 	"github.com/go-chi/chi/middleware"
 	"github.com/go-chi/render"
 )
@@ -37,17 +40,7 @@ func New(log *slog.Logger, storage Users) *Handler {
 }
 
 func (h *Handler) GetUsers(w http.ResponseWriter, r *http.Request) {
-	email := r.URL.Query().Get("email")
-	if email != "" {
-		h.getUserByEmail(w, r, email)
-		return
-	}
-
-	h.getAllUsers(w, r)
-}
-
-func (h *Handler) getAllUsers(w http.ResponseWriter, r *http.Request) {
-	const fn = "handlers.users.GetAllUsers"
+	const fn = "handlers.users.GetUsers"
 
 	log := h.log.With(
 		slog.String("fn", fn),
@@ -73,13 +66,24 @@ func (h *Handler) getAllUsers(w http.ResponseWriter, r *http.Request) {
 	render.JSON(w, r, items)
 }
 
-func (h *Handler) getUserByEmail(w http.ResponseWriter, r *http.Request, email string) {
+func (h *Handler) GetUserByEmail(w http.ResponseWriter, r *http.Request) {
 	const fn = "handlers.users.GetUserByEmail"
 
 	log := h.log.With(
 		slog.String("fn", fn),
 		slog.String("request_id", middleware.GetReqID(r.Context())),
 	)
+
+	email := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "email")))
+	if !validator.IsValidEmail(email) {
+		log.Warn("invalid email parameter", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Invalid email format",
+		})
+		return
+	}
 
 	user, err := h.storage.GetUserByEmail(r.Context(), email)
 	if err != nil {
@@ -127,23 +131,46 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Name == "" || req.Email == "" {
-		log.Warn("validation failed: empty name or email")
+	name := strings.TrimSpace(req.Name)
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+
+	if name == "" {
+		log.Warn("validation failed: empty name")
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Name and email are required",
+			"message": "Name is required",
+		})
+		return
+	}
+
+	if !validator.IsValidEmail(email) {
+		log.Warn("validation failed: invalid email", slog.String("email", email))
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, map[string]string{
+			"error":   "Bad request",
+			"message": "Valid email is required",
 		})
 		return
 	}
 
 	user := models.User{
-		Name:  req.Name,
-		Email: req.Email,
+		Name:  name,
+		Email: email,
 	}
 
 	userID, err := h.storage.CreateUser(r.Context(), user)
 	if err != nil {
+		if errors.Is(err, storage.ErrAlreadyExists) {
+			log.Warn("user with this email already exists", slog.String("email", email))
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, map[string]string{
+				"error":   "Conflict",
+				"message": fmt.Sprintf("User with email %s already exists", email),
+			})
+			return
+		}
+
 		log.Error("failed to create user", slog.Any("error", err))
 		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, map[string]string{
@@ -156,6 +183,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	log.Info("User created successfully",
 		slog.Int("id", userID),
 		slog.String("name", user.Name),
+		slog.String("email", user.Email),
 		slog.String("url", r.URL.String()),
 	)
 

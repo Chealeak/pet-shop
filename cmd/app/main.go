@@ -48,7 +48,6 @@ func main() {
 	// Middlewares
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
-	router.Use(middleware.URLFormat)
 	router.Use(logger.CustomLogger(log))
 
 	// Handlers
@@ -63,6 +62,7 @@ func main() {
 	userHandler := user.New(log, storage)
 	router.Post("/users", userHandler.CreateUser)
 	router.Get("/users", userHandler.GetUsers)
+	router.Get("/users/{email}", userHandler.GetUserByEmail)
 
 	// Settings and started server
 	srv := &http.Server{
