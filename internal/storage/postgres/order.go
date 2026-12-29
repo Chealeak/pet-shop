@@ -11,13 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func (s *Storage) CreateOrder(ctx context.Context, order models.Order) (int, error) {
+func (s *Storage) CreateOrder(ctx context.Context, userID int) (int, error) {
 	const fn = "storage.postgres.order.CreateOrder"
 
 	var id int
 	err := s.db.QueryRow(ctx,
-		`INSERT INTO orders (user_id, total_price) VALUES ($1, $2) RETURNING id`,
-		order.UserID, order.TotalPrice).Scan(&id)
+		`INSERT INTO orders (user_id, total_price) VALUES ($1, 0) RETURNING id`,
+		userID).Scan(&id)
 
 	if err != nil {
 		var pgErr *pgconn.PgError

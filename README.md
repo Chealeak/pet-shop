@@ -135,7 +135,7 @@ All v1 endpoints remain available. v2 adds the following order endpoints.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/orders` | Create an order with `user_id` and `total_price` |
+| POST | `/orders` | Create an order with `user_id` |
 | POST | `/orders/{id}/items` | Add an item with `product_id` and `quantity` |
 | GET | `/orders/{id}` | Retrieve an order and its items |
 | GET | `/users/{email}/orders` | List a user's orders |
