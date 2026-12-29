@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/mock"
 )
 
-// Get Product - Ready
 func TestGetAllProducts_Success(t *testing.T) {
 	expectedProducts := []models.Product{
 		{ID: 1, Name: "Dog Food"},
