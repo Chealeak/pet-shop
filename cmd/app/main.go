@@ -73,7 +73,7 @@ func main() {
 		IdleTimeout:  cfg.IdleTimeout,
 	}
 
-	// Запуск сервера в горутине для graceful shutdown
+	// Starting the server in a goroutine for graceful shutdown
 	go func() {
 		log.Info("Starting server on", slog.String("address", cfg.Address))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -86,7 +86,7 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
-	<-stop // Ждем сигнал завершения
+	<-stop
 
 	log.Info("Shutting down server...")
 
