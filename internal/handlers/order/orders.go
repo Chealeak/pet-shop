@@ -18,7 +18,7 @@ import (
 )
 
 type Orders interface {
-	CreateOrder(ctx context.Context, order models.Order) (int, error)
+	CreateOrder(ctx context.Context, userID int) (int, error)
 	GetOrderByID(ctx context.Context, id int) (models.Order, error)
 	GetOrdersByUserEmail(ctx context.Context, email string) ([]models.Order, error)
 	AddOrderItem(ctx context.Context, item models.OrderItem) (int, error)
@@ -33,8 +33,7 @@ type Handler struct {
 }
 
 type CreateOrderRequest struct {
-	UserID     int     `json:"user_id"`
-	TotalPrice float64 `json:"total_price"`
+	UserID int `json:"user_id"`
 }
 
 type CreateOrderItemRequest struct {
@@ -85,22 +84,21 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.UserID <= 0 || req.TotalPrice <= 0 {
-		log.Warn("validation failed: invalid user_id or total_price")
+	if req.UserID <= 0 {
+		log.Warn("validation failed: invalid user_id")
 		render.Status(r, http.StatusBadRequest)
 		render.JSON(w, r, map[string]string{
 			"error":   "Bad request",
-			"message": "Valid user_id and total_price are required",
+			"message": "Valid user_id is required",
 		})
 		return
 	}
 
 	order := models.Order{
-		UserID:     req.UserID,
-		TotalPrice: req.TotalPrice,
+		UserID: req.UserID,
 	}
 
-	orderID, err := h.storage.CreateOrder(r.Context(), order)
+	orderID, err := h.storage.CreateOrder(r.Context(), req.UserID)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			log.Warn("user not found for order", slog.Int("user_id", req.UserID))
